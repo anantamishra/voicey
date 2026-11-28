@@ -40,7 +40,7 @@ enum TextPolisher {
     /// False when the transcript is only filler sounds ("um uh"), so rules like a sign-off don't produce text from nothing.
     static func hasRealWords(_ raw: String) -> Bool {
         let fillers: Set<String> = ["um", "uh", "umm", "uhh", "er", "erm", "ah", "ahh", "hmm", "hm", "mm", "mhm", "oh"]
-        let words = raw.lowercased().split { !$0.isLetter && $0 != "[" && $0 != "]" }.map(String.init)
+        let words = raw.lowercased().split { !$0.isLetter && !$0.isNumber && $0 != "[" && $0 != "]" }.map(String.init)
         return words.contains { !fillers.contains($0) }
     }
 
@@ -51,8 +51,8 @@ enum TextPolisher {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let first = text.first, first.isUppercase || !first.isLetter, let last = text.last, ".?!".contains(last) else { return false }
         let words = CorrectionDiff.words(text.lowercased())
-        let fillers: Set<String> = ["um", "uh", "umm", "uhh", "er", "erm", "ah", "hmm", "like", "basically", "actually", "literally", "so", "well", "i mean"]
-        return words.count <= 10 && !words.contains(where: fillers.contains) && !text.dropLast().contains(where: { ".?!".contains($0) })
+        let fillers: Set<String> = ["um", "uh", "umm", "uhh", "er", "erm", "ah", "hmm", "like", "basically", "actually", "literally", "so", "well"]
+        return words.count <= 10 && !words.contains(where: fillers.contains) && !" \(words.joined(separator: " ")) ".contains(" i mean ") && !text.dropLast().contains(where: { ".?!".contains($0) })
     }
 
     static var extraInstructions: String { (Prefs.d.string(forKey: Prefs.extra) ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }

@@ -73,10 +73,18 @@ final class LearningTests: XCTestCase {
 
     // Skipping the AI
     func testSkipAIOnlyForShortCleanText() {
+        let savedSkip = Prefs.d.object(forKey: Prefs.skipShortAI), savedExtra = Prefs.d.object(forKey: Prefs.extra)
+        defer {
+            if let savedSkip { Prefs.d.set(savedSkip, forKey: Prefs.skipShortAI) } else { Prefs.d.removeObject(forKey: Prefs.skipShortAI) }
+            if let savedExtra { Prefs.d.set(savedExtra, forKey: Prefs.extra) } else { Prefs.d.removeObject(forKey: Prefs.extra) }
+        }
         UserDefaults.standard.set(true, forKey: Prefs.skipShortAI)
         UserDefaults.standard.removeObject(forKey: Prefs.extra)
         XCTAssertTrue(TextPolisher.canSkipAI("Send the report today.", tone: nil))
         XCTAssertFalse(TextPolisher.canSkipAI("Um, send the report today.", tone: nil))              // filler
+        XCTAssertFalse(TextPolisher.canSkipAI("I mean, send the report today.", tone: nil))          // two-word filler
+        XCTAssertTrue(TextPolisher.hasRealWords("42"))                                                // numbers are words
+        XCTAssertFalse(TextPolisher.hasRealWords("um uh"))
         XCTAssertFalse(TextPolisher.canSkipAI("send the report today", tone: nil))                    // not punctuated
         XCTAssertFalse(TextPolisher.canSkipAI("Send the report today.", tone: "Formal."))             // needs the AI
         XCTAssertFalse(TextPolisher.canSkipAI("Send it. Then call me.", tone: nil))                   // more than one sentence
