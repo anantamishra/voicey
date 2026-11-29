@@ -288,6 +288,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             toggleItem.title = DictationMode.current == .hold ? "Stop Dictation (release \(label))" : "Stop Dictation (\(label))"
             setStatus("Listening…")
             overlay.show()
+            if Prefs.d.bool(forKey: Prefs.polish) {
+                let tone = Personalization.shared.tone(forBundleID: targetApp?.bundleIdentifier)
+                TextPolisher.prewarm(appName: tone?.appName ?? targetApp?.localizedName, tone: tone?.prompt)
+            }
         } catch {
             setStatus("Error: \(error.localizedDescription)")
             overlay.show()

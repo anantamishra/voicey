@@ -79,6 +79,16 @@ final class LearningTests: XCTestCase {
         XCTAssertEqual(TextPolisher.stripHesitations("Use [[SNIPPET1]] here."), "Use [[SNIPPET1]] here.")
     }
 
+    func testClaudeSessionParsesOnlyTheResultLine() {
+        func parse(_ s: String) -> (ok: Bool, text: String)? { ClaudeSession.parseResult(Data(s.utf8)) }
+        XCTAssertNil(parse(#"{"type":"assistant","message":{}}"#))
+        XCTAssertNil(parse("not json"))
+        XCTAssertEqual(parse(#"{"type":"result","is_error":false,"result":"Hello."}"#)?.text, "Hello.")
+        XCTAssertEqual(parse(#"{"type":"result","is_error":false,"result":"Hello."}"#)?.ok, true)
+        XCTAssertEqual(parse(#"{"type":"result","is_error":true,"result":"Not logged in"}"#)?.ok, false)
+        XCTAssertEqual(parse(#"{"type":"result","is_error":false,"result":"  "}"#)?.ok, false)
+    }
+
     // Skipping the AI
     func testSkipAIOnlyForShortCleanText() {
         let savedSkip = Prefs.d.object(forKey: Prefs.skipShortAI), savedExtra = Prefs.d.object(forKey: Prefs.extra)

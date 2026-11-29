@@ -108,11 +108,15 @@ enum TextPolisher {
     }
 
     /// One call to a tool. Blocking: use from a background queue.
-    static func execute(tool: AIToolID, model: String, system: String, user: String) -> (ok: Bool, text: String, error: String) {
+    static func execute(tool: AIToolID, model: String, system: String, user: String, reuse: Bool = false) -> (ok: Bool, text: String, error: String) {
         guard let bin = AIToolScanner.binary(for: tool) else { return (false, "", "\(AITools.info(tool).name) isn’t installed.") }
         let both = system + "\n\n" + user
         switch tool {
         case .claude:
+            // A warm process answers in about 1 s instead of 2 to 4. Any problem falls through to a normal call below.
+            if reuse, let r = ClaudeSession.shared.ask(bin: bin, model: model, system: system, user: user, timeout: 30), r.ok {
+                return (true, r.text.trimmingCharacters(in: .whitespacesAndNewlines), "")
+            }
             // Not loading your MCP servers and slash commands cuts the start-up from about 5 s to about 2 s.
             let base = ["-p", "--model", model, "--tools", "", "--no-session-persistence", "--system-prompt", system]
             var r = Shell.run(bin, base + ["--strict-mcp-config", "--disable-slash-commands"], input: user, timeout: 30)
@@ -147,11 +151,17 @@ enum TextPolisher {
         let t = tool, m = model(for: t)
         let p = prompts(raw: raw, appName: appName, tone: tone)
         DispatchQueue.global(qos: .userInitiated).async {
-            let r = execute(tool: t, model: m, system: p.system, user: p.user)
+            let r = execute(tool: t, model: m, system: p.system, user: p.user, reuse: true)
             let ok = r.ok && looksLikeEdit(r.text, of: raw, hasInstructions: !extraInstructions.isEmpty)
             vlog("polish[\(t.rawValue)/\(m.isEmpty ? "default" : m)]: ok=\(ok) in=\(raw.count) out=\(r.text.count) chars" + (r.ok ? "" : " error=\(r.error)"))
             DispatchQueue.main.async { completion(ok ? r.text : raw) }
         }
+    }
+
+    /// Called when recording starts: gets the AI process ready while you are still speaking.
+    static func prewarm(appName: String?, tone: String?) {
+        guard tool == .claude, let bin = AIToolScanner.binary(for: .claude) else { return }
+        ClaudeSession.shared.prepare(bin: bin, model: model(for: .claude), system: prompts(raw: "", appName: appName, tone: tone).system)
     }
 
     /// For the “Test” buttons: a real round trip with a tiny transcript.
