@@ -271,7 +271,7 @@ struct SettingsView: View {
                             .font(.system(size: 13))
                             .scrollContentBackground(.hidden)
                             .padding(6)
-                            .frame(height: 64)
+                            .frame(height: 140)
                             .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     }
                     .padding(12)
