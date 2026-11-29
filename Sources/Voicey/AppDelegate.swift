@@ -336,9 +336,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return deliver(personal.expand(prepared.text, prepared))
         }
         let tone = personal.tone(forBundleID: targetApp?.bundleIdentifier)
-        if TextPolisher.canSkipAI(prepared.text, tone: tone?.prompt) {
+        if let local = TextPolisher.localResult(prepared.text, tone: tone?.prompt) {
             vlog("polish skipped: short and already clean")
-            return deliver(personal.expand(prepared.text, prepared))
+            return deliver(personal.expand(local, prepared))
         }
         setStatus("\(TextPolisher.displayName) is polishing…")
         overlay.set(.polishing)
