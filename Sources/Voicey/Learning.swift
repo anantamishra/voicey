@@ -296,7 +296,7 @@ final class Learning: ObservableObject {
         var learned = 0
         for pair in CorrectionDiff.replacements(original: pasted, edited: segment) where TermMiner.looksLikeTerm(pair.to) {
             data.terms[pair.to, default: TermStat(count: 0)].count = max(Self.minSeen, data.terms[pair.to]?.count ?? 0)
-            data.terms[pair.to]?.hint = "you changed \u{201C}\(pair.from)\u{201D}"
+            data.terms[pair.to]?.hint = "you corrected this after dictating"
             learned += 1
         }
         if learned > 0 { save(); objectWillChange.send(); vlog("learn: \(learned) correction(s) noticed") }
