@@ -247,7 +247,7 @@ final class Learning: ObservableObject {
     func dismiss(_ s: ToneSuggestion) { data.dismissedTones.append(s.bundleID); save(); objectWillChange.send() }
 
     /// Forget everything learned so far.
-    func reset() { data = LearnedData(); save() }
+    func reset() { generation += 1; data = LearnedData(); save() }
 
     // Learning from a dictation -------------------------------------------
 
@@ -273,13 +273,20 @@ final class Learning: ObservableObject {
     // Learning from your corrections --------------------------------------
 
     /// After pasting, look at the same text field a little later. If you fixed a misheard word, offer it as a dictionary term.
+    /// Bumped on reset so a pending edit check from before it does nothing.
+    private var generation = 0
+
     func watchEdits(of pasted: String) {
         guard Self.enabled, AXIsProcessTrusted() else { return }
         var ref: CFTypeRef?
         guard AXUIElementCopyAttributeValue(AXUIElementCreateSystemWide(), kAXFocusedUIElementAttribute as CFString, &ref) == .success,
               let ref, CFGetTypeID(ref) == AXUIElementGetTypeID() else { return }
         let element = unsafeBitCast(ref, to: AXUIElement.self)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in self?.checkEdits(element, pasted: pasted) }
+        let started = generation
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in
+            guard let self, Self.enabled, self.generation == started else { return }
+            self.checkEdits(element, pasted: pasted)
+        }
     }
 
     private func checkEdits(_ element: AXUIElement, pasted: String) {
@@ -289,7 +296,7 @@ final class Learning: ObservableObject {
         var learned = 0
         for pair in CorrectionDiff.replacements(original: pasted, edited: segment) where TermMiner.looksLikeTerm(pair.to) {
             data.terms[pair.to, default: TermStat(count: 0)].count = max(Self.minSeen, data.terms[pair.to]?.count ?? 0)
-            data.terms[pair.to]?.hint = "you changed \u{201C}\(pair.from)\u{201D}"
+            data.terms[pair.to]?.hint = "you corrected this after dictating"
             learned += 1
         }
         if learned > 0 { save(); objectWillChange.send(); vlog("learn: \(learned) correction(s) noticed") }

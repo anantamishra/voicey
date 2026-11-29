@@ -40,20 +40,48 @@ enum TextPolisher {
     /// False when the transcript is only filler sounds ("um uh"), so rules like a sign-off don't produce text from nothing.
     static func hasRealWords(_ raw: String) -> Bool {
         let fillers: Set<String> = ["um", "uh", "umm", "uhh", "er", "erm", "ah", "ahh", "hmm", "hm", "mm", "mhm", "oh"]
-        let words = raw.lowercased().split { !$0.isLetter && $0 != "[" && $0 != "]" }.map(String.init)
+        let words = raw.lowercased().split { !$0.isLetter && !$0.isNumber && $0 != "[" && $0 != "]" }.map(String.init)
         return words.contains { !fillers.contains($0) }
     }
 
-    /// A short sentence that Whisper already punctuated and that has no filler needs no AI round trip (about 2 s saved).
-    /// Anything that depends on the AI (your rules, an app tone, snippets) always goes through it.
-    static func canSkipAI(_ raw: String, tone: String?) -> Bool {
-        guard Prefs.d.bool(forKey: Prefs.skipShortAI), extraInstructions.isEmpty, (tone ?? "").isEmpty, !raw.contains("[[SNIPPET") else { return false }
-        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let first = text.first, first.isUppercase || !first.isLetter, let last = text.last, ".?!".contains(last) else { return false }
-        let words = CorrectionDiff.words(text.lowercased())
-        let fillers: Set<String> = ["um", "uh", "umm", "uhh", "er", "erm", "ah", "hmm", "like", "basically", "actually", "literally", "so", "well", "i mean"]
-        return words.count <= 10 && !words.contains(where: fillers.contains) && !text.dropLast().contains(where: { ".?!".contains($0) })
+    /// Pure hesitation sounds. Safe to drop without the AI ("oh" and "hm" can carry meaning, so they stay).
+    private static let hesitations: Set<String> = ["um", "uh", "umm", "uhh", "er", "erm", "ah", "ahh", "hmm", "mm", "mhm"]
+
+    /// Removes hesitation sounds and the commas around them, and re-capitalises the start.
+    static func stripHesitations(_ raw: String) -> String {
+        var out: [String] = []
+        var capitaliseNext = false
+        for token in raw.split(whereSeparator: \.isWhitespace).map(String.init) {
+            let core = token.lowercased().trimmingCharacters(in: .punctuationCharacters)
+            guard hesitations.contains(core) else {
+                if capitaliseNext, let f = token.first, f.isLowercase { out.append(f.uppercased() + token.dropFirst()) } else { out.append(token) }
+                capitaliseNext = false
+                continue
+            }
+            if out.isEmpty { capitaliseNext = true }
+            else if let last = token.last, ".?!".contains(last), let prev = out.last, let l = prev.last, !".?!".contains(l) {
+                out[out.count - 1] = prev.trimmingCharacters(in: CharacterSet(charactersIn: ",;:")) + String(last)
+                capitaliseNext = true
+            }
+        }
+        return out.joined(separator: " ")
     }
+
+    /// The text to paste without calling the AI (about 2 s saved), or nil when the AI is needed.
+    /// Whisper already punctuates, so a short clean passage only needs hesitation sounds removed.
+    /// Anything that depends on the AI (your rules, an app tone, snippets, spoken fillers like "like" or "I mean") always goes through it.
+    static func localResult(_ raw: String, tone: String?) -> String? {
+        guard Prefs.d.bool(forKey: Prefs.skipShortAI), extraInstructions.isEmpty, (tone ?? "").isEmpty, !raw.contains("[[SNIPPET") else { return nil }
+        let text = stripHesitations(raw).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let first = text.first, first.isUppercase || !first.isLetter, let last = text.last, ".?!".contains(last) else { return nil }
+        let words = CorrectionDiff.words(text.lowercased())
+        let fillers: Set<String> = ["like", "basically", "actually", "literally", "so", "well"]
+        let sentences = text.filter { ".?!".contains($0) }.count
+        let spokenFiller = " \(words.joined(separator: " ")) ".contains(" i mean ") || words.contains(where: fillers.contains)
+        return words.count <= 25 && sentences <= 3 && !spokenFiller && !words.isEmpty ? text : nil
+    }
+
+    static func canSkipAI(_ raw: String, tone: String?) -> Bool { localResult(raw, tone: tone) != nil }
 
     static var extraInstructions: String { (Prefs.d.string(forKey: Prefs.extra) ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
 
@@ -80,11 +108,15 @@ enum TextPolisher {
     }
 
     /// One call to a tool. Blocking: use from a background queue.
-    static func execute(tool: AIToolID, model: String, system: String, user: String) -> (ok: Bool, text: String, error: String) {
+    static func execute(tool: AIToolID, model: String, system: String, user: String, reuse: Bool = false) -> (ok: Bool, text: String, error: String) {
         guard let bin = AIToolScanner.binary(for: tool) else { return (false, "", "\(AITools.info(tool).name) isn’t installed.") }
         let both = system + "\n\n" + user
         switch tool {
         case .claude:
+            // A warm process answers in about 1 s instead of 2 to 4. Any problem falls through to a normal call below.
+            if reuse, let r = ClaudeSession.shared.ask(bin: bin, model: model, system: system, user: user, timeout: 30), r.ok {
+                return (true, r.text.trimmingCharacters(in: .whitespacesAndNewlines), "")
+            }
             // Not loading your MCP servers and slash commands cuts the start-up from about 5 s to about 2 s.
             let base = ["-p", "--model", model, "--tools", "", "--no-session-persistence", "--system-prompt", system]
             var r = Shell.run(bin, base + ["--strict-mcp-config", "--disable-slash-commands"], input: user, timeout: 30)
@@ -119,11 +151,17 @@ enum TextPolisher {
         let t = tool, m = model(for: t)
         let p = prompts(raw: raw, appName: appName, tone: tone)
         DispatchQueue.global(qos: .userInitiated).async {
-            let r = execute(tool: t, model: m, system: p.system, user: p.user)
+            let r = execute(tool: t, model: m, system: p.system, user: p.user, reuse: true)
             let ok = r.ok && looksLikeEdit(r.text, of: raw, hasInstructions: !extraInstructions.isEmpty)
             vlog("polish[\(t.rawValue)/\(m.isEmpty ? "default" : m)]: ok=\(ok) in=\(raw.count) out=\(r.text.count) chars" + (r.ok ? "" : " error=\(r.error)"))
             DispatchQueue.main.async { completion(ok ? r.text : raw) }
         }
+    }
+
+    /// Called when recording starts: gets the AI process ready while you are still speaking.
+    static func prewarm(appName: String?, tone: String?) {
+        guard tool == .claude, let bin = AIToolScanner.binary(for: .claude) else { return }
+        ClaudeSession.shared.prepare(bin: bin, model: model(for: .claude), system: prompts(raw: "", appName: appName, tone: tone).system)
     }
 
     /// For the “Test” buttons: a real round trip with a tiny transcript.

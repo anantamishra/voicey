@@ -288,6 +288,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             toggleItem.title = DictationMode.current == .hold ? "Stop Dictation (release \(label))" : "Stop Dictation (\(label))"
             setStatus("Listening…")
             overlay.show()
+            if Prefs.d.bool(forKey: Prefs.polish) {
+                let tone = Personalization.shared.tone(forBundleID: targetApp?.bundleIdentifier)
+                TextPolisher.prewarm(appName: tone?.appName ?? targetApp?.localizedName, tone: tone?.prompt)
+            }
         } catch {
             setStatus("Error: \(error.localizedDescription)")
             overlay.show()
@@ -329,16 +333,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Raw transcript in, pasted text out: snippets are set aside, the AI tool polishes the rest, snippets go back in.
     private func finished(_ raw: String) {
         let personal = Personalization.shared
-        guard TextPolisher.hasRealWords(raw) else { return deliver("") }
         heardAt = Date(); lastRaw = raw
+        guard TextPolisher.hasRealWords(raw) else { return deliver("") }
         let prepared = personal.protect(raw)
         if prepared.onlySnippets || !Prefs.d.bool(forKey: Prefs.polish) || prepared.text.isEmpty {
             return deliver(personal.expand(prepared.text, prepared))
         }
         let tone = personal.tone(forBundleID: targetApp?.bundleIdentifier)
-        if TextPolisher.canSkipAI(prepared.text, tone: tone?.prompt) {
+        if let local = TextPolisher.localResult(prepared.text, tone: tone?.prompt) {
             vlog("polish skipped: short and already clean")
-            return deliver(personal.expand(prepared.text, prepared))
+            return deliver(personal.expand(local, prepared))
         }
         setStatus("\(TextPolisher.displayName) is polishing…")
         overlay.set(.polishing)

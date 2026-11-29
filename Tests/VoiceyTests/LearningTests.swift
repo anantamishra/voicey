@@ -71,16 +71,44 @@ final class LearningTests: XCTestCase {
         XCTAssertEqual(m.formal, 2)
     }
 
+    func testStripHesitations() {
+        XCTAssertEqual(TextPolisher.stripHesitations("Um, send the report."), "Send the report.")
+        XCTAssertEqual(TextPolisher.stripHesitations("Send it, uh, today."), "Send it, today.")
+        XCTAssertEqual(TextPolisher.stripHesitations("Send it today. Um. Thanks."), "Send it today. Thanks.")
+        XCTAssertEqual(TextPolisher.stripHesitations("Oh no, it broke."), "Oh no, it broke.")      // "oh" can carry meaning
+        XCTAssertEqual(TextPolisher.stripHesitations("Use [[SNIPPET1]] here."), "Use [[SNIPPET1]] here.")
+    }
+
+    func testClaudeSessionParsesOnlyTheResultLine() {
+        func parse(_ s: String) -> (ok: Bool, text: String)? { ClaudeSession.parseResult(Data(s.utf8)) }
+        XCTAssertNil(parse(#"{"type":"assistant","message":{}}"#))
+        XCTAssertNil(parse("not json"))
+        XCTAssertEqual(parse(#"{"type":"result","is_error":false,"result":"Hello."}"#)?.text, "Hello.")
+        XCTAssertEqual(parse(#"{"type":"result","is_error":false,"result":"Hello."}"#)?.ok, true)
+        XCTAssertEqual(parse(#"{"type":"result","is_error":true,"result":"Not logged in"}"#)?.ok, false)
+        XCTAssertEqual(parse(#"{"type":"result","is_error":false,"result":"  "}"#)?.ok, false)
+    }
+
     // Skipping the AI
     func testSkipAIOnlyForShortCleanText() {
+        let savedSkip = Prefs.d.object(forKey: Prefs.skipShortAI), savedExtra = Prefs.d.object(forKey: Prefs.extra)
+        defer {
+            if let savedSkip { Prefs.d.set(savedSkip, forKey: Prefs.skipShortAI) } else { Prefs.d.removeObject(forKey: Prefs.skipShortAI) }
+            if let savedExtra { Prefs.d.set(savedExtra, forKey: Prefs.extra) } else { Prefs.d.removeObject(forKey: Prefs.extra) }
+        }
         UserDefaults.standard.set(true, forKey: Prefs.skipShortAI)
         UserDefaults.standard.removeObject(forKey: Prefs.extra)
         XCTAssertTrue(TextPolisher.canSkipAI("Send the report today.", tone: nil))
-        XCTAssertFalse(TextPolisher.canSkipAI("Um, send the report today.", tone: nil))              // filler
+        XCTAssertEqual(TextPolisher.localResult("Um, send the report today.", tone: nil), "Send the report today.")   // hesitation removed locally
+        XCTAssertFalse(TextPolisher.canSkipAI("Like, send the report today.", tone: nil))            // spoken filler needs the AI
+        XCTAssertFalse(TextPolisher.canSkipAI("I mean, send the report today.", tone: nil))          // two-word filler
+        XCTAssertTrue(TextPolisher.hasRealWords("42"))                                                // numbers are words
+        XCTAssertFalse(TextPolisher.hasRealWords("um uh"))
         XCTAssertFalse(TextPolisher.canSkipAI("send the report today", tone: nil))                    // not punctuated
         XCTAssertFalse(TextPolisher.canSkipAI("Send the report today.", tone: "Formal."))             // needs the AI
-        XCTAssertFalse(TextPolisher.canSkipAI("Send it. Then call me.", tone: nil))                   // more than one sentence
-        XCTAssertFalse(TextPolisher.canSkipAI("One two three four five six seven eight nine ten eleven.", tone: nil))
+        XCTAssertTrue(TextPolisher.canSkipAI("Send it. Then call me.", tone: nil))                    // a few sentences are fine
+        XCTAssertFalse(TextPolisher.canSkipAI("Send it. Then call me. Then wait. Then leave.", tone: nil))   // too many sentences
+        XCTAssertFalse(TextPolisher.canSkipAI(Array(repeating: "word", count: 26).joined(separator: " ") + ".", tone: nil))   // too long
         UserDefaults.standard.set("Always sign off.", forKey: Prefs.extra)
         XCTAssertFalse(TextPolisher.canSkipAI("Send the report today.", tone: nil))                   // your rules need the AI
         UserDefaults.standard.removeObject(forKey: Prefs.extra)
